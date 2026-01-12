@@ -201,52 +201,75 @@ class DuplicateDetector:
         # Step 6: Apply business rules
         if not matches:
             logger.info(f"Reclamation {reclamation_id}: No duplicates found")
+            
+            # Add reclamation as its own mother (self-reference) - unique reclamation
+            self._match_repo.create(
+                reclamation_id=reclamation_id,
+                matched_reclamation_id=reclamation_id,  # Self-reference
+                similarity_score=1.0,
+                match_status=ReclamationStatus.PENDING.value
+            )
+            logger.info(f"Reclamation {reclamation_id}: Added as unique (self-reference)")
+            
             return DuplicateDetectionResult(
                 reclamation_id=reclamation_id,
                 is_duplicate=False,
                 action=DuplicateAction.NO_ACTION,
                 message="No similar reclamations found"
             )
-        match = matches[0]
-        for i in range(len(matches)):
+        
+        # Process matches - use mother-child relationship
+        best_match = matches[0]
+        best_action = self.determine_action(best_match.score)
+        
+        for i, match in enumerate(matches):
             logger.info(
-                f"Reclamation {reclamation_id}: Found match {matches[i].reclamation_id} "
-                f"with score {matches[i].score:.4f}"
+                f"Reclamation {reclamation_id}: Found match {match.reclamation_id} "
+                f"with score {match.score:.4f}"
             )
-            match = matches[i]
             action = self.determine_action(match.score)
-            # BUSINESS LOGIC: take action on the first match that triggers an action
+            
+            # BUSINESS LOGIC: create record for matches that trigger an action
             if action != DuplicateAction.NO_ACTION:
-                match_status = self.get_match_status_for_action(action)
-                self._match_repo.create(
-                    reclamation_id=reclamation_id,
+                # Find the mother reclamation (to maintain hierarchy)
+                mother_id = self._match_repo.get_mother_for_new_match(
                     matched_reclamation_id=match.reclamation_id,
+                    new_reclamation_id=reclamation_id
+                )
+                
+                match_status = self.get_match_status_for_action(action)
+                
+                # Create match: mother -> new reclamation (child)
+                self._match_repo.create(
+                    reclamation_id=mother_id,  # Mother is always in reclamation_id
+                    matched_reclamation_id=reclamation_id,  # New reclamation is the child
                     similarity_score=match.score,
                     match_status=match_status.value
                 )
+                
                 self._log_repo.create(
                     source_reclamation_id=reclamation_id,
                     matched_reclamation_id=match.reclamation_id,
                     similarity_score=match.score,
                     action=action.value
                 )
+                
                 logger.info(
                     f"Reclamation {reclamation_id}: {action.value} "
-                    f"(matched with {match.reclamation_id}, score={match.score:.4f})"
+                    f"(mother={mother_id}, matched with {match.reclamation_id}, score={match.score:.4f})"
                 )
-        logger.info(f"Reclamation {reclamation_id}: Completed processing with {len(matches)} matches")
         
-        matchi = matches[0]
-        action = self.determine_action(matchi.score)
-        logger.info(f"Highest score match for reclamation {reclamation_id} is {matchi.reclamation_id} with score {matchi.score:.4f}, action: {action.value}")
+        logger.info(f"Reclamation {reclamation_id}: Completed processing with {len(matches)} matches")
+        logger.info(f"Highest score match for reclamation {reclamation_id} is {best_match.reclamation_id} with score {best_match.score:.4f}, action: {best_action.value}")
+        
         return DuplicateDetectionResult(
-                reclamation_id=reclamation_id,
-                is_duplicate=(action == DuplicateAction.AUTO_MARK_DUPLICATE),
-                action=action,
-                matched_id=matchi.reclamation_id,
-                similarity_score=matchi.score,
-                message=f"Matched with reclamation {match.reclamation_id}"
-                )
+            reclamation_id=reclamation_id,
+            is_duplicate=(best_action == DuplicateAction.AUTO_MARK_DUPLICATE),
+            action=best_action,
+            matched_id=best_match.reclamation_id,
+            similarity_score=best_match.score,
+            message=f"Matched with reclamation {best_match.reclamation_id}"
+        )
 
         # best_match = matches[0]
         # action = self.determine_action(best_match.score)

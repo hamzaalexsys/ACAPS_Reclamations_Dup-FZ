@@ -56,6 +56,7 @@ class ReclamationMatch:
     matched_reclamation_id: int
     similarity_score: Decimal
     match_status: str
+    actif: bool
     created_at: datetime
     updated_at: datetime
 
@@ -333,6 +334,7 @@ class EmbeddingRepository:
         Performs hybrid search combining:
         - Vector similarity (cosine)
         - Metadata filtering (reclamant_id, time window)
+        - Status filtering (excludes closed/classified reclamations)
         
         Args:
             reclamant_id: The user ID (grouping key).
@@ -355,6 +357,14 @@ class EmbeddingRepository:
                     END as cin_personne_lesee
                 FROM reclamant.reclamant rec
                 WHERE rec.id = %s
+            ),
+            excluded_statuses AS (
+                SELECT UNNEST(ARRAY[
+                    'clôturée',
+                    'classée - hors attribution',
+                    'classée - dossier incomplet',
+                    'classée - Réclamation non fondée'
+                ]) AS libelle
             )
             SELECT
                 r.id as reclamation_id,
@@ -364,16 +374,26 @@ class EmbeddingRepository:
             JOIN public.reclamation_embeddings e ON r.id = e.reclamation_id
             JOIN reclamant.reclamant rec_match ON rec_match.id = r.reclamant_id
             CROSS JOIN current_reclamation cr
+            -- Get current status for the reclamation
+            LEFT JOIN reclamation.status_history sh ON sh.reclamation_id = r.id AND sh.current = TRUE
+            LEFT JOIN reclamation.status s ON s.id = sh.status_id
             WHERE
                 r.id != %s
                 AND r.created_at > NOW() - INTERVAL '1 day' * %s
-                AND cr.cin_personne_lesee =
-                    CASE
-                        WHEN rec_match.partie_lesee_id = 1 THEN rec_match.numero_piece_identite
-                        ELSE rec_match.numero_piece_identite_lesee
-                    END
-                AND cr.cin_personne_lesee IS NOT NULL
+                AND (
+                    -- Si CIN est NULL, on cherche par similarite seulement
+                    cr.cin_personne_lesee IS NULL
+                    OR
+                    -- Si CIN existe, on verifie qu'il correspond
+                    cr.cin_personne_lesee =
+                        CASE
+                            WHEN rec_match.partie_lesee_id = 1 THEN rec_match.numero_piece_identite
+                            ELSE rec_match.numero_piece_identite_lesee
+                        END
+                )
                 AND 1 - (e.embedding <=> %s::vector) > %s
+                -- Exclude reclamations with closed/classified statuses
+                AND (s.libelle IS NULL OR s.libelle NOT IN (SELECT libelle FROM excluded_statuses))
             ORDER BY score DESC
             LIMIT %s;
         """
@@ -543,7 +563,8 @@ class ReclamationMatchRepository:
         reclamation_id: int,
         matched_reclamation_id: int,
         similarity_score: float,
-        match_status: str = "PENDING"
+        match_status: str = "PENDING",
+        actif: bool = True
     ) -> int:
         """
         Create a reclamation match entry.
@@ -553,18 +574,20 @@ class ReclamationMatchRepository:
             matched_reclamation_id: The matched reclamation ID.
             similarity_score: The similarity score.
             match_status: Match status (PENDING, CONFIRMED_DUPLICATE, NOT_DUPLICATE, NEEDS_REVIEW).
+            actif: Whether the match is active (default: True).
         
         Returns:
             The ID of the created match entry.
         """
         query = """
             INSERT INTO public.reclamation_matches 
-                (reclamation_id, matched_reclamation_id, similarity_score, match_status)
-            VALUES (%s, %s, %s, %s)
+                (reclamation_id, matched_reclamation_id, similarity_score, match_status, actif)
+            VALUES (%s, %s, %s, %s, %s)
             ON CONFLICT (reclamation_id, matched_reclamation_id)
             DO UPDATE SET 
                 similarity_score = EXCLUDED.similarity_score,
                 match_status = EXCLUDED.match_status,
+                actif = EXCLUDED.actif,
                 updated_at = NOW()
             RETURNING id;
         """
@@ -575,7 +598,8 @@ class ReclamationMatchRepository:
                     reclamation_id,
                     matched_reclamation_id,
                     similarity_score,
-                    match_status
+                    match_status,
+                    actif
                 ))
                 match_id = cur.fetchone()[0]
                 conn.commit()
@@ -597,7 +621,7 @@ class ReclamationMatchRepository:
         """
         query = """
             SELECT id, reclamation_id, matched_reclamation_id, 
-                   similarity_score, match_status, created_at, updated_at
+                   similarity_score, match_status, actif, created_at, updated_at
             FROM public.reclamation_matches
             WHERE reclamation_id = %s
             ORDER BY similarity_score DESC;
@@ -620,7 +644,7 @@ class ReclamationMatchRepository:
         """
         query = """
             SELECT id, reclamation_id, matched_reclamation_id, 
-                   similarity_score, match_status, created_at, updated_at
+                   similarity_score, match_status, actif, created_at, updated_at
             FROM public.reclamation_matches
             WHERE matched_reclamation_id = %s
             ORDER BY similarity_score DESC;
@@ -671,7 +695,7 @@ class ReclamationMatchRepository:
         """
         query = """
             SELECT id, reclamation_id, matched_reclamation_id, 
-                   similarity_score, match_status, created_at, updated_at
+                   similarity_score, match_status, actif, created_at, updated_at
             FROM public.reclamation_matches
             WHERE match_status = %s
             ORDER BY created_at DESC
@@ -682,6 +706,116 @@ class ReclamationMatchRepository:
             with conn.cursor(cursor_factory=RealDictCursor) as cur:
                 cur.execute(query, (match_status, limit))
                 return [ReclamationMatch(**row) for row in cur.fetchall()]
+    
+    def find_mother_reclamation(self, reclamation_id: int) -> Optional[int]:
+        """
+        Find the mother (root) reclamation for a given reclamation.
+        
+        Looks up the reclamation in matched_reclamation_id column to find its mother.
+        The mother is identified by: reclamation_id = matched_reclamation_id (self-reference).
+        
+        Args:
+            reclamation_id: The reclamation ID to find the mother for.
+        
+        Returns:
+            The mother reclamation ID, or None if not found in any relationship.
+        """
+        query = """
+            SELECT reclamation_id
+            FROM public.reclamation_matches
+            WHERE matched_reclamation_id = %s
+              AND actif = TRUE
+            LIMIT 1;
+        """
+        
+        with self._pool.get_connection() as conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(query, (reclamation_id,))
+                row = cur.fetchone()
+                
+                if row:
+                    return row["reclamation_id"]
+                return None
+    
+    def get_mother_for_new_match(self, matched_reclamation_id: int, new_reclamation_id: int) -> int:
+        """
+        Determine the correct mother reclamation when creating a new match.
+        
+        Logic:
+        - If matched_reclamation is already in the table -> find its mother
+        - If matched_reclamation has no relationships -> it becomes the mother (create self-reference)
+        
+        Args:
+            matched_reclamation_id: The existing reclamation that was matched.
+            new_reclamation_id: The new reclamation being processed.
+        
+        Returns:
+            The reclamation ID to use as the mother.
+        """
+        mother = self.find_mother_reclamation(matched_reclamation_id)
+        
+        if mother is not None:
+            # matched_reclamation already has a mother, use it
+            return mother
+        else:
+            # No existing relationship, matched_reclamation becomes the mother
+            # Create self-reference to mark it as mother
+            self.create(
+                reclamation_id=matched_reclamation_id,
+                matched_reclamation_id=matched_reclamation_id,  # Self-reference
+                similarity_score=1.0,  # Perfect match with itself
+                match_status="CONFIRMED_DUPLICATE"
+            )
+            logger.info(f"Created mother reclamation: {matched_reclamation_id} (self-reference)")
+            return matched_reclamation_id
+    
+    def is_mother(self, reclamation_id: int) -> bool:
+        """
+        Check if a reclamation is a mother (has self-reference).
+        
+        Args:
+            reclamation_id: The reclamation ID to check.
+        
+        Returns:
+            True if the reclamation is a mother, False otherwise.
+        """
+        query = """
+            SELECT 1
+            FROM public.reclamation_matches
+            WHERE reclamation_id = %s 
+              AND matched_reclamation_id = %s
+              AND actif = TRUE
+            LIMIT 1;
+        """
+        
+        with self._pool.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query, (reclamation_id, reclamation_id))
+                return cur.fetchone() is not None
+    
+    def get_all_children(self, mother_id: int) -> list[int]:
+        """
+        Get all children of a mother reclamation.
+        
+        Args:
+            mother_id: The mother reclamation ID.
+        
+        Returns:
+            List of child reclamation IDs (excluding self-reference).
+        """
+        query = """
+            SELECT matched_reclamation_id
+            FROM public.reclamation_matches
+            WHERE reclamation_id = %s
+              AND matched_reclamation_id != %s
+              AND actif = TRUE
+            ORDER BY created_at;
+        """
+        
+        with self._pool.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query, (mother_id, mother_id))
+                return [row[0] for row in cur.fetchall()]
 
 
 def get_db_pool(config: Optional[PostgresConfig] = None) -> DatabasePool:

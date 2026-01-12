@@ -85,25 +85,25 @@ services:
       - dedup_network
 
   # Uncomment if you want to run PostgreSQL in Docker
-  # postgres:
-  #   image: pgvector/pgvector:pg15
-  #   container_name: dedup_postgres
-  #   environment:
-  #     POSTGRES_USER: dedup_user
-  #     POSTGRES_PASSWORD: dedup_password
-  #     POSTGRES_DB: dedup_db
-  #   ports:
-  #     - "5432:5432"
-  #   volumes:
-  #     - postgres_data:/var/lib/postgresql/data
-  #     - ./migrations:/docker-entrypoint-initdb.d
-  #   healthcheck:
-  #     test: ["CMD-SHELL", "pg_isready -U dedup_user -d dedup_db"]
-  #     interval: 10s
-  #     timeout: 5s
-  #     retries: 5
-  #   networks:
-  #     - dedup_network
+  postgres:
+    image: pgvector/pgvector:pg15
+    container_name: dedup_postgres
+    environment:
+      POSTGRES_USER: dedup_user
+      POSTGRES_PASSWORD: dedup_password
+      POSTGRES_DB: dedup_db
+    ports:
+      - "5433:5432"
+    volumes:
+      # - postgres_data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dedup_user -d dedup_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - dedup_network
 
 volumes:
   kafka-data-dev:
