@@ -40,12 +40,12 @@ services:
     container_name: dedup_worker
     profiles: ["full", "services"]
     environment:
-      - POSTGRES_HOST=${POSTGRES_HOST:-host.docker.internal}
-      - POSTGRES_PORT=${POSTGRES_PORT:-5432}
+      - POSTGRES_HOST=dedup_postgres
+      - POSTGRES_PORT=5432
       - POSTGRES_USER=${POSTGRES_USER:-dedup_user}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-dedup_password}
       - POSTGRES_DB=${POSTGRES_DB:-dedup_db}
-      - KAFKA_BOOTSTRAP_SERVERS=${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - KAFKA_TOPIC=${KAFKA_TOPIC:-reclamation_processing}
       - KAFKA_DLQ_TOPIC=${KAFKA_DLQ_TOPIC:-dead_letter_topic}
       - KAFKA_CONSUMER_GROUP=${KAFKA_CONSUMER_GROUP:-dedup_workers}
@@ -68,12 +68,12 @@ services:
     container_name: dedup_pg_listener
     profiles: ["full", "services"]
     environment:
-      - POSTGRES_HOST=${POSTGRES_HOST:-host.docker.internal}
-      - POSTGRES_PORT=${POSTGRES_PORT:-5432}
+      - POSTGRES_HOST=dedup_postgres
+      - POSTGRES_PORT=5432
       - POSTGRES_USER=${POSTGRES_USER:-dedup_user}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-dedup_password}
       - POSTGRES_DB=${POSTGRES_DB:-dedup_db}
-      - KAFKA_BOOTSTRAP_SERVERS=${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - KAFKA_TOPIC=${KAFKA_TOPIC:-reclamation_processing}
       - KAFKA_DLQ_TOPIC=${KAFKA_DLQ_TOPIC:-dead_letter_topic}
       - KAFKA_CONSUMER_GROUP=${KAFKA_CONSUMER_GROUP:-dedup_workers}

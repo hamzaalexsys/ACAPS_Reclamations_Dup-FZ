@@ -351,10 +351,8 @@ class EmbeddingRepository:
             WITH current_reclamation AS (
                 SELECT
                     rec.id,
-                    CASE
-                        WHEN rec.partie_lesee_id = 1 THEN rec.numero_piece_identite
-                        ELSE rec.numero_piece_identite_lesee
-                    END as cin_personne_lesee
+                    rec.numero_piece_identite as cin_reclamant,
+                    rec.numero_piece_identite_lesee as cin_partie_lesee
                 FROM reclamant.reclamant rec
                 WHERE rec.id = %s
             ),
@@ -371,7 +369,7 @@ class EmbeddingRepository:
                 SELECT DISTINCT sh.reclamation_id
                 FROM reclamation.status_history sh
                 JOIN reclamation.status s ON s.id = sh.status_id
-                WHERE s.libelle IN (SELECT libelle FROM excluded_statuses)
+                WHERE LOWER(s.libelle) IN (SELECT LOWER(libelle) FROM excluded_statuses)
             )
             SELECT
                 r.id as reclamation_id,
@@ -388,15 +386,23 @@ class EmbeddingRepository:
                 r.id != %s
                 AND r.created_at > NOW() - INTERVAL '1 day' * %s
                 AND (
-                    -- Si CIN est NULL, on cherche par similarite seulement
-                    cr.cin_personne_lesee IS NULL
+                    -- Si TOUS les CINs sont NULL, on cherche par similarite seulement
+                    (cr.cin_reclamant IS NULL AND cr.cin_partie_lesee IS NULL)
                     OR
-                    -- Si CIN existe, on verifie qu'il correspond
-                    cr.cin_personne_lesee =
-                        CASE
-                            WHEN rec_match.partie_lesee_id = 1 THEN rec_match.numero_piece_identite
-                            ELSE rec_match.numero_piece_identite_lesee
-                        END
+                    -- Sinon, on verifie qu'au moins un CIN correspond entre les deux reclamations
+                    (
+                        -- CIN reclamant courant correspond au CIN reclamant candidat
+                        (cr.cin_reclamant IS NOT NULL AND cr.cin_reclamant = rec_match.numero_piece_identite)
+                        OR
+                        -- CIN reclamant courant correspond au CIN partie lesee candidat
+                        (cr.cin_reclamant IS NOT NULL AND cr.cin_reclamant = rec_match.numero_piece_identite_lesee)
+                        OR
+                        -- CIN partie lesee courant correspond au CIN reclamant candidat
+                        (cr.cin_partie_lesee IS NOT NULL AND cr.cin_partie_lesee = rec_match.numero_piece_identite)
+                        OR
+                        -- CIN partie lesee courant correspond au CIN partie lesee candidat
+                        (cr.cin_partie_lesee IS NOT NULL AND cr.cin_partie_lesee = rec_match.numero_piece_identite_lesee)
+                    )
                 )
                 AND 1 - (e.embedding <=> %s::vector) > %s
                 -- Exclude if reclamation has EVER had an excluded status (strict mode)

@@ -74,7 +74,7 @@ class ExistingReclamationProcessor:
                 SELECT DISTINCT sh.reclamation_id
                 FROM reclamation.status_history sh
                 JOIN reclamation.status s ON s.id = sh.status_id
-                WHERE s.libelle IN (SELECT libelle FROM excluded_statuses)
+                WHERE LOWER(s.libelle) IN (SELECT LOWER(libelle) FROM excluded_statuses)
             )
             SELECT r.id
             FROM reclamation.reclamation r
