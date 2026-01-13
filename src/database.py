@@ -365,6 +365,13 @@ class EmbeddingRepository:
                     'classée - dossier incomplet',
                     'classée - Réclamation non fondée'
                 ]) AS libelle
+            ),
+            -- Find all reclamations that have EVER had an excluded status
+            reclamations_with_excluded_status AS (
+                SELECT DISTINCT sh.reclamation_id
+                FROM reclamation.status_history sh
+                JOIN reclamation.status s ON s.id = sh.status_id
+                WHERE s.libelle IN (SELECT libelle FROM excluded_statuses)
             )
             SELECT
                 r.id as reclamation_id,
@@ -374,9 +381,9 @@ class EmbeddingRepository:
             JOIN public.reclamation_embeddings e ON r.id = e.reclamation_id
             JOIN reclamant.reclamant rec_match ON rec_match.id = r.reclamant_id
             CROSS JOIN current_reclamation cr
-            -- Get current status for the reclamation
-            LEFT JOIN reclamation.status_history sh ON sh.reclamation_id = r.id AND sh.current = TRUE
-            LEFT JOIN reclamation.status s ON s.id = sh.status_id
+            -- Exclude reclamations that have EVER had an excluded status
+            LEFT JOIN reclamations_with_excluded_status excluded_recs 
+                ON excluded_recs.reclamation_id = r.id
             WHERE
                 r.id != %s
                 AND r.created_at > NOW() - INTERVAL '1 day' * %s
@@ -392,8 +399,8 @@ class EmbeddingRepository:
                         END
                 )
                 AND 1 - (e.embedding <=> %s::vector) > %s
-                -- Exclude reclamations with closed/classified statuses
-                AND (s.libelle IS NULL OR s.libelle NOT IN (SELECT libelle FROM excluded_statuses))
+                -- Exclude if reclamation has EVER had an excluded status (strict mode)
+                AND excluded_recs.reclamation_id IS NULL
             ORDER BY score DESC
             LIMIT %s;
         """

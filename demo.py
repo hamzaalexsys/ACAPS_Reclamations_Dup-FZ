@@ -33,7 +33,7 @@ print("-" * 40)
 config = DuplicateDetectionConfig(
     threshold_auto_duplicate=0.95,
     threshold_review=0.85,
-    time_window_days=7
+    time_window_days=30
 )
 
 # Create detector with mock DB (won't actually connect)

@@ -53,7 +53,7 @@ services:
       - EMBEDDING_DIMENSION=${EMBEDDING_DIMENSION:-768}
       - THRESHOLD_AUTO_DUPLICATE=${THRESHOLD_AUTO_DUPLICATE:-0.85}
       - THRESHOLD_REVIEW=${THRESHOLD_REVIEW:-0.70}
-      - TIME_WINDOW_DAYS=${TIME_WINDOW_DAYS:-7}
+      - TIME_WINDOW_DAYS=${TIME_WINDOW_DAYS:-90}
     depends_on:
       kafka:
         condition: service_healthy

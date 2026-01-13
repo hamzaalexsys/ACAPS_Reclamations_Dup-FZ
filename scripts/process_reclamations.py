@@ -249,7 +249,7 @@ class ReclamationProcessor:
             exclude_id=reclamation_id,
             min_score=min_score,
             time_window_days=self._config.time_window_days,
-            limit=5  # Get top 5 matches
+            limit=10  # Get top 5 matches
         )
         
         result = []

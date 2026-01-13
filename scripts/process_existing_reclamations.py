@@ -68,23 +68,27 @@ class ExistingReclamationProcessor:
                     'classée - dossier incomplet',
                     'classée - Réclamation non fondée'
                 ]) AS libelle
+            ),
+            -- Find all reclamations that have EVER had an excluded status
+            reclamations_with_excluded_status AS (
+                SELECT DISTINCT sh.reclamation_id
+                FROM reclamation.status_history sh
+                JOIN reclamation.status s ON s.id = sh.status_id
+                WHERE s.libelle IN (SELECT libelle FROM excluded_statuses)
             )
             SELECT r.id
             FROM reclamation.reclamation r
             LEFT JOIN public.reclamation_matches rm 
                 ON rm.matched_reclamation_id = r.id 
                 AND rm.actif = TRUE
-            -- Get current status
-            LEFT JOIN reclamation.status_history sh 
-                ON sh.reclamation_id = r.id 
-                AND sh.current = TRUE
-            LEFT JOIN reclamation.status s 
-                ON s.id = sh.status_id
+            -- Exclude reclamations that have EVER had an excluded status
+            LEFT JOIN reclamations_with_excluded_status excluded_recs 
+                ON excluded_recs.reclamation_id = r.id
             WHERE 
                 rm.id IS NULL  -- Not processed yet
                 AND r.actif = TRUE  -- Active reclamation
-                -- Exclude closed/classified statuses
-                AND (s.libelle IS NULL OR s.libelle NOT IN (SELECT libelle FROM excluded_statuses))
+                -- Exclude if reclamation has EVER had an excluded status (strict mode)
+                AND excluded_recs.reclamation_id IS NULL
             ORDER BY r.created_at ASC
         """
         

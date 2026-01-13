@@ -131,7 +131,7 @@ class DuplicateFinder:
             exclude_id=record["id"],
             min_score=self._config.threshold_review,
             time_window_days=self._config.time_window_days,
-            limit=5
+            limit=10
         )
         
         result = []
